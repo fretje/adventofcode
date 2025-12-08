@@ -51,16 +51,14 @@ class Solution : Solver
         Pos3D[] nodes = [.. lines
             .Select(line => line.Split(','))
             .Select(parts => new Pos3D(int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2])))];
-        List<HashSet<Pos3D>> circuits = [.. nodes.Select(node => (HashSet<Pos3D>)[node])];
         List<(Pos3D, Pos3D, double)>  distances = [];
         for (int i = 0; i < nodes.Length - 1; i++)
         {
             for (int j = i + 1; j < nodes.Length; j++)
             {
-                var distance = nodes[i].DistanceTo(nodes[j]);
-                distances.Add((nodes[i], nodes[j], distance));
+                distances.Add((nodes[i], nodes[j], nodes[i].DistanceTo(nodes[j])));
             }
         }
-        return (circuits, distances);
+        return ([.. nodes.Select(node => (HashSet<Pos3D>)[node])], distances);
     }
 }
