@@ -28,6 +28,35 @@ public static class Helpers
         }
     }
 
+    public static ICollection<ICollection<T>> GetCombinations<T>(this ICollection<T> input, int outputLength)
+    {
+        if (outputLength <= 0 || outputLength > input.Count)
+            return [];
+
+        if (outputLength == 1)
+            return [.. input.Select(item => (ICollection<T>)[item])];
+
+        List<ICollection<T>> result = [];
+        GenerateCombinations(input, outputLength, 0, [], result);
+        return result;
+    }
+
+    private static void GenerateCombinations<T>(ICollection<T> list, int length, int startIndex, List<T> current, List<ICollection<T>> result)
+    {
+        if (current.Count == length)
+        {
+            result.Add([.. current]);
+            return;
+        }
+
+        for (var i = startIndex; i <= list.Count - (length - current.Count); i++)
+        {
+            current.Add(list.ElementAt(i));
+            GenerateCombinations(list, length, i + 1, current, result);
+            current.RemoveAt(current.Count - 1);
+        }
+    }
+
     public static ICollection<ICollection<T>> GetPermutations<T>(this ICollection<T> input, int outputLength)
     {
         Debug.Assert(outputLength > 0);
