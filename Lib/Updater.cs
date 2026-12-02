@@ -3,6 +3,7 @@ using System.Reflection;
 using AdventOfCode.Generator;
 using AdventOfCode.Model;
 using AngleSharp;
+using AngleSharp.Css;
 using AngleSharp.Dom;
 using AngleSharp.Io;
 
@@ -24,6 +25,7 @@ internal class Updater
             .With(requester)
             .WithDefaultLoader()
             .WithCss()
+            .WithRenderDevice(new DefaultRenderDevice { ViewPortWidth = 1024, ViewPortHeight = 768 })
             .WithDefaultCookies()
         );
         context.SetCookie(new Url(baseAddress.ToString()), "session=" + session);
@@ -67,6 +69,7 @@ internal class Updater
         var context = BrowsingContext.New(Configuration.Default
             .WithDefaultLoader()
             .WithCss()
+            .WithRenderDevice(new DefaultRenderDevice { ViewPortWidth = 1024, ViewPortHeight = 768 })
             .WithDefaultCookies()
         );
         context.SetCookie(new Url(GetBaseAddress().ToString()), "session=" + GetSession());

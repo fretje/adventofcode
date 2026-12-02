@@ -12,13 +12,13 @@ var action =
     {
         var year = int.Parse(m[1]);
         var day = int.Parse(m[2]);
-        return () => Updater.Update(year, day).Wait();
+        return () => Updater.Update(year, day).GetAwaiter().GetResult();
     }) ??
     Command(args, Args("update", "today"), m =>
     {
         var dt = DateTime.UtcNow.AddHours(-5);
         return dt is { Month: 12, Day: >= 1 and <= 25 }
-            ? (() => Updater.Update(dt.Year, dt.Day).Wait())
+            ? (() => Updater.Update(dt.Year, dt.Day).GetAwaiter().GetResult())
             : throw new AocCommuncationError("Event is not active. This option works in Dec 1-25 only)");
     }) ??
     Command(args, Args("upload", "([0-9]+)/([0-9]+)"), m =>
@@ -31,7 +31,7 @@ var action =
                 SolverExtensions.Year(tsolver) == year &&
                 SolverExtensions.Day(tsolver) == day);
 
-            Updater.Upload(GetSolvers(tsolver)[0]).Wait();
+            Updater.Upload(GetSolvers(tsolver)[0]).GetAwaiter().GetResult();
         };
     }) ??
     Command(args, Args("upload", "today"), m =>
@@ -43,7 +43,7 @@ var action =
                 SolverExtensions.Year(tsolver) == dt.Year &&
                 SolverExtensions.Day(tsolver) == dt.Day);
 
-            return () => Updater.Upload(GetSolvers(tsolver)[0]).Wait();
+            return () => Updater.Upload(GetSolvers(tsolver)[0]).GetAwaiter().GetResult();
         }
         else
         {

@@ -89,17 +89,17 @@ internal class Calendar
         foreach (var textNode in GetText(calendar))
         {
             var text = textNode.Text();
-            var style = textNode.ParentElement.ComputeCurrentStyle();
-            var rgbaColor = style["color"];
-            var bold = !string.IsNullOrEmpty(style["text-shadow"]);
+            var style = textNode.ParentElement?.ComputeCurrentStyle();
+            var rgbaColor = style?["color"];
+            var bold = !string.IsNullOrEmpty(style?["text-shadow"]);
 
-            if (style["position"] == "absolute" ||
-                textNode.ParentElement?.ParentElement.ComputeCurrentStyle()["position"] == "absolute")
+            if (style?["position"] == "absolute" ||
+                textNode.ParentElement?.ParentElement?.ComputeCurrentStyle()["position"] == "absolute")
             {
                 continue;
             }
-            var widthSpec = string.IsNullOrEmpty(style["width"]) ?
-                textNode.ParentElement?.ParentElement.ComputeCurrentStyle()["width"] : style["width"];
+            var widthSpec = string.IsNullOrEmpty(style?["width"]) ?
+                textNode.ParentElement?.ParentElement?.ComputeCurrentStyle()["width"] : style["width"];
             if (textNode.ParentElement?.NodeName != "I" && widthSpec != null)
             {
                 var m = Regex.Match(widthSpec, "[.0-9]+");
@@ -127,7 +127,7 @@ internal class Calendar
                 {
                     Text = text[i..iNext],
                     ConsoleColor = ParseRgbaColor(rgbaColor),
-                    RgbaColor = rgbaColor,
+                    RgbaColor = rgbaColor ?? "",
                     Bold = bold
                 });
 
@@ -163,17 +163,20 @@ internal class Calendar
         }
     }
 
-    private static int ParseRgbaColor(string st)
+    private static int ParseRgbaColor(string? st)
     {
-        var regex = new Regex(@"rgba\((?<r>\d{1,3}), (?<g>\d{1,3}), (?<b>\d{1,3}), (?<a>\d{1,3})\)");
-        var match = regex.Match(st);
-        if (match.Success)
+        if (st is { })
         {
-            var r = int.Parse(match.Groups["r"].Value);
-            var g = int.Parse(match.Groups["g"].Value);
-            var b = int.Parse(match.Groups["b"].Value);
+            var regex = new Regex(@"rgba\((?<r>\d{1,3}), (?<g>\d{1,3}), (?<b>\d{1,3}), (?<a>\d{1,3})\)");
+            var match = regex.Match(st);
+            if (match.Success)
+            {
+                var r = int.Parse(match.Groups["r"].Value);
+                var g = int.Parse(match.Groups["g"].Value);
+                var b = int.Parse(match.Groups["b"].Value);
 
-            return (r << 16) + (g << 8) + b;
+                return (r << 16) + (g << 8) + b;
+            }
         }
         return 0x888888;
     }
