@@ -1,6 +1,10 @@
 ﻿namespace AdventOfCode;
 
-public record struct GridCell<T>(T Value, Pos Pos);
+public record struct GridCell<T>(T Value, Pos Pos)
+{
+    public readonly int Row => Pos.Row;
+    public readonly int Col => Pos.Col;
+}
 
 internal static class GridExtensions
 {
@@ -32,10 +36,8 @@ internal static class GridExtensions
     public static T[][] DeepClone<T>(this T[][] grid) =>
         [.. grid.Select(r => r.ToArray())];
 
-    public static void PrintToConsole<T>(this char[][] grid)
-    {
+    public static void PrintToConsole<T>(this char[][] grid) =>
         Array.ForEach(grid, row => Console.WriteLine(new string(row)));
-    }
 
     public static int? GetMinimumSteps(this char[][] grid, Pos start, Pos end)
     {
