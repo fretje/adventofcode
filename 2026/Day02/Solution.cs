@@ -2,8 +2,11 @@
 
 [ProblemName("Fulminating Farmland")]
 class Solution : Solver 
-{            
-    public object PartOne(string[] lines) 
+{
+    public object PartOne(string[] lines) => GetTotalDistance(lines[0]);
+    public object PartTwo(string[] lines) => GetTotalDistance(RearrangeProgram(lines[0]));
+
+    private static long GetTotalDistance(string program)
     {
         char[] colors = ['r', 'o', 'y', 'g', 'b', 'v'];
         Dictionary<(char, char), int> distances = [];
@@ -19,21 +22,15 @@ class Solution : Solver
 
         char currentColor = 'r';
         long totalDistance = 0;
-        foreach (char x in lines[0])
+        foreach (char color in program)
         {
-            totalDistance += distances[(currentColor, x)];
-            currentColor = x;
+            totalDistance += distances[(currentColor, color)];
+            currentColor = color;
         }
 
         return totalDistance;
     }
 
-    public object PartTwo(string[] lines) =>
-        PartOne([(string.Concat(
-            new string('r', lines[0].Count(x => x == 'r')),
-            new string('v', lines[0].Count(x => x == 'v')),
-            new string('b', lines[0].Count(x => x == 'b')),
-            new string('g', lines[0].Count(x => x == 'g')),
-            new string('y', lines[0].Count(x => x == 'y')),
-            new string('o', lines[0].Count(x => x == 'o'))))]);
+    private static string RearrangeProgram(string program) => 
+        string.Concat("rvbgyo".Select(color => new string(color, program.Count(c => c == color))));
 }
