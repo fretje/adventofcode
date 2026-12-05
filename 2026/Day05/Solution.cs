@@ -3,33 +3,40 @@
 [ProblemName("Rhythmic Factory")]
 class Solution : Solver 
 {
-    public object PartOne(string[] lines) =>
-        Enumerable.Range(1, 3)
-            .SelectMany(i => lines[0].Split(' ').GetPermutations(i))
-            .Select(buttonPresses => buttonPresses.Aggregate(0, ApplyButton))
-            .Distinct()
-            .Sum();
+    public object PartOne(string[] lines) => SumReachableNumbers(lines[0].Split(' '), maxDepth: 3);
+    public object PartTwo(string[] lines) => SumReachableNumbers(lines[0].Split(' '));
 
-    public object PartTwo(string[] lines) 
+    private static int SumReachableNumbers(string[] buttons, int? maxDepth = null)
     {
-        var buttons = lines[0].Split(' ');
         HashSet<int> visited = [0];
-        Queue<int> queue = new([0]);
+        Queue<(int, int)> queue = new([(0, 0)]);
 
-        while (queue.TryDequeue(out int current))
+        while (queue.TryDequeue(out (int Value, int Depth) current))
         {
+            if (current.Depth == maxDepth)
+            {
+                continue;
+            }
+
             foreach (var button in buttons)
             {
-                var next = ApplyButton(current, button);
+                var next = ApplyButton(current.Value, button);
                 if (next is >= 0 and <= 9999 && visited.Add(next))
                 {
-                    queue.Enqueue(next);
+                    queue.Enqueue((next, current.Depth + 1));
                 }
             }
         }
 
         return visited.Sum();
     }
+
+    private static int BruteForceSumReachableNumbers(string[] buttons) =>
+        Enumerable.Range(1, 3)
+            .SelectMany(i => buttons.GetPermutations(i))
+            .Select(buttonPresses => buttonPresses.Aggregate(0, ApplyButton))
+            .Distinct()
+            .Sum();
 
     private static int ApplyButton(int currentDisplay, string buttonPress)
     {
