@@ -6,24 +6,17 @@ class Solution : Solver
     public object PartOne(string[] lines) => lines.Sum(BetterCountInstructions);
     public object PartTwo(string[] lines) => BetterCountInstructions(string.Concat(lines));
 
-    private long BetterCountInstructions(string barcode)
-    {
-        if (barcode.Length == 0) return 0;
-
-        for (int instructionsCount = 1; instructionsCount <= barcode.Length; instructionsCount++)
-        {
-            if (IsValidPatternLength(barcode, instructionsCount))
-            {
-                return instructionsCount;
-            }
-        }
-
-        return barcode.Length;
-    }
+    private long BetterCountInstructions(string barcode) =>
+        Enumerable.Range(1, barcode.Length - 1)
+            .FirstOrDefault(length => IsValidPatternLength(barcode, length))
+            is int patternLength && patternLength > 0
+                ? patternLength
+                : barcode.Length;
 
     private static bool IsValidPatternLength(string barcode, int length)
     {
         char[] bucketColor = new char[length];
+
         for (int i = 0; i < barcode.Length; i++)
         {
             char c = barcode[i];
