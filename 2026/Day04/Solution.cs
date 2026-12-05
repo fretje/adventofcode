@@ -3,10 +3,10 @@
 [ProblemName("Perilous Pier")]
 class Solution : Solver 
 {
-    public object PartOne(string[] lines) => lines.Sum(BetterCountInstructions);
-    public object PartTwo(string[] lines) => BetterCountInstructions(string.Concat(lines));
+    public object PartOne(string[] lines) => lines.Sum(CountInstructions);
+    public object PartTwo(string[] lines) => CountInstructions(string.Concat(lines));
 
-    private long BetterCountInstructions(string barcode) =>
+    private long CountInstructions(string barcode) =>
         Enumerable.Range(1, barcode.Length - 1)
             .FirstOrDefault(length => IsValidPatternLength(barcode, length))
             is int patternLength && patternLength > 0
@@ -34,7 +34,7 @@ class Solution : Solver
         return true;
     }
 
-    private long NaiveCountInstructions(string[] barcodes)
+    private long BruteForceCountInstructions(string[] barcodes)
     {
         var totalInstructionsCount = 0;
 
