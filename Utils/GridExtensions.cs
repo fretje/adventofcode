@@ -47,7 +47,7 @@ internal static class GridExtensions
         while (queue.Count != 0)
         {
             var (pos, steps) = queue.Dequeue();
-            foreach (var dir in Directions.Othogonal)
+            foreach (var dir in Directions.Orthogonal)
             {
                 var next = pos + dir;
                 if (!grid.Contains(next) || grid.ValueAt(next) == '#' || seen.Contains(next))

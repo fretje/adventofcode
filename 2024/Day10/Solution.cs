@@ -26,7 +26,7 @@ class Solution : Solver
         {
             return 1;
         }
-        return Directions.Othogonal
+        return Directions.Orthogonal
             .Where(dir => grid.ValueAt(pos + dir) == grid.ValueAt(pos) + 1)
             .Sum(dir => CalculateScore(pos + dir, grid, part2, seen));
     }

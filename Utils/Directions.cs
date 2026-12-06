@@ -7,7 +7,7 @@ public static class Directions
     public static readonly Pos Left = new(-1, 0);
     public static readonly Pos Up = new(0, -1);
 
-    public static readonly Pos[] Othogonal = [Right, Down, Left, Up];
+    public static readonly Pos[] Orthogonal = [Right, Down, Left, Up];
 
     public static readonly Pos UpLeft = new(-1, -1);
     public static readonly Pos UpRight = new(1, -1);
@@ -16,7 +16,7 @@ public static class Directions
 
     public static readonly Pos[] Diagonal = [UpLeft, UpRight, DownRight, DownLeft];
 
-    public static readonly Pos[] All = [.. Othogonal, .. Diagonal];
+    public static readonly Pos[] All = [.. Orthogonal, .. Diagonal];
 
     public static Pos FromChar(char c) => c switch
     {

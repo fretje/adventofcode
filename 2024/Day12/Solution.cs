@@ -35,7 +35,7 @@ public static class Extensions
         while (queue.Count > 0) 
         {
             var currentPos = queue.Dequeue();
-            foreach (var nextPos in Directions.Othogonal
+            foreach (var nextPos in Directions.Orthogonal
                 .Select(dir => currentPos + dir)
                 .Where(nextPos => grid.Contains(nextPos) && grid.ValueAt(nextPos) == grid.ValueAt(pos) && region.Add(nextPos)))
             {
@@ -51,7 +51,7 @@ public static class Extensions
     {
         foreach (var pos in region)
         {
-            foreach (var dir in Directions.Othogonal.Where(dir => !region.Contains(pos + dir)))
+            foreach (var dir in Directions.Orthogonal.Where(dir => !region.Contains(pos + dir)))
             {
                 yield return new(pos, dir);
             }
