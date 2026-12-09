@@ -1,0 +1,321 @@
+diff --git a/2026/Day07/Solution.cs b/2026/Day07/Solution.cs
+index 781ddb2..6bf1c02 100644
+--- a/2026/Day07/Solution.cs
++++ b/2026/Day07/Solution.cs
+@@ -283,37 +283,68 @@ class Solution : Solver
+     private static SolveResult SolveLinearSystem(double[,] A, double[] b)
+     {
+         var m = A.GetLength(0); // number of equations
+-        var n = A.GetLength(1); // number of unknowns
++            var n = A.GetLength(1); // number of unknowns (2 per node: col + row)
++
++            // Column and row equations use separate variable indices:
++            //   Column variables: indices 0, 2, 4, ..., n-2  (even indices)
++            //   Row variables:    indices 1, 3, 5, ..., n-1  (odd indices)
++            // Since they're independent, solve them separately for ~4x speedup.
++            var colResult = SolveColumnSystem(A, b, m, n);
++            var rowResult = SolveRowSystem(A, b, m, n);
++
++            // Combine: x[even indices] = column solutions, x[odd indices] = row solutions
++            var x = new double[n];
++            for (int i = 0; i < n / 2; i++)
++            {
++                x[2 * i] = colResult.X[i];       // column vars at even positions
++                x[2 * i + 1] = rowResult.X[i];  // row vars at odd positions
++            }
+ 
+-        // Augmented matrix [A | b]
+-        var aug = new double[m, n + 1];
+-        for (var i = 0; i < m; i++)
++            // Compute residuals using the combined x
++            var residuals = new double[m];
++            for (int i = 0; i < m; i++)
+         {
+-            for (var j = 0; j < n; j++)
++                double sum = 0;
++                for (int j = 0; j < n; j++)
+             {
+-                aug[i, j] = A[i, j];
++                    sum += A[i, j] * x[j];
+             }
++                residuals[i] = Math.Abs(sum - b[i]);
+         }
+ 
+-        for (var i = 0; i < m; i++)
+-        {
+-            aug[i, n] = b[i];
++            return new(x, residuals, colResult.Rank + rowResult.Rank);
+         }
+ 
+-        // Gaussian elimination with partial pivoting.
+-        // Track pivot columns: pivotCol[i] = column index of pivot in row i (or -1 if no pivot)
+-        var pivotCol = new int[m];
+-        for (var i = 0; i < m; i++)
++        /// <summary>
++        /// Solves just the column-variable part of the linear system.
++        /// Column variables are at even indices: 0, 2, 4, ..., n-2.
++        /// </summary>
++        private static (double[] X, double[] Residuals, int Rank) SolveColumnSystem(double[,] A, double[] b, int m, int n)
++        {
++            int colCount = n / 2; // number of column variables
++
++            // Build augmented matrix for column system: m equations, colCount unknowns
++            var aug = new double[m, colCount + 1];
++            for (int i = 0; i < m; i++)
+         {
+-            pivotCol[i] = -1;
++                for (int j = 0; j < colCount; j++)
++                {
++                    // Column variable j maps to original index 2*j
++                    aug[i, j] = A[i, 2 * j];
++                }
++                aug[i, colCount] = b[i];
+         }
+ 
+-        var rank = 0;
+-        for (var col = 0; col < n && rank < m; col++)
++            // Gaussian elimination with partial pivoting
++        var pivotCol = new int[m];
++            for (int i = 0; i < m; i++) { pivotCol[i] = -1; }
++
++            int rank = 0;
++            for (int col = 0; col < colCount && rank < m; col++)
+         {
+-            // Find pivot row (maximum absolute value in this column below/at current rank)
+-            var maxRow = rank;
+-            for (var i = rank + 1; i < m; i++)
++                // Find pivot row
++                int maxRow = rank;
++                for (int i = rank + 1; i < m; i++)
+             {
+                 if (Math.Abs(aug[i, col]) > Math.Abs(aug[maxRow, col]))
+                 {
+@@ -321,31 +352,25 @@ class Solution : Solver
+                 }
+             }
+ 
+-            // Swap rows if needed
++                if (Math.Abs(aug[rank, col]) < 1e-10) continue;
++
+             if (maxRow != rank)
+             {
+-                for (var j = 0; j <= n; j++)
++                    for (int j = 0; j <= colCount; j++)
+                 {
+                     (aug[maxRow, j], aug[rank, j]) = (aug[rank, j], aug[maxRow, j]);
+                 }
+             }
+ 
+-            // If pivot is zero, this column is free; skip it
+-            if (Math.Abs(aug[rank, col]) < 1e-10)
+-            {
+-                continue;
+-            }
+-
+-            // Record that row 'rank' has a pivot in column 'col'
+             pivotCol[rank] = col;
+ 
+             // Eliminate below
+-            for (var i = rank + 1; i < m; i++)
++                for (int i = rank + 1; i < m; i++)
+             {
+                 if (Math.Abs(aug[i, col]) > 1e-10)
+                 {
+-                    var factor = aug[i, col] / aug[rank, col];
+-                    for (var j = col; j <= n; j++)
++                        double factor = aug[i, col] / aug[rank, col];
++                        for (int j = col; j <= colCount; j++)
+                     {
+                         aug[i, j] -= factor * aug[rank, j];
+                     }
+@@ -355,103 +380,127 @@ class Solution : Solver
+             rank++;
+         }
+ 
+-        // Determine solution based on system type
+-        var x = new double[n];
+-
+-        // Count how many rows have pivots
+-        var pivotRowCount = 0;
+-        for (var i = 0; i < m; i++)
++            // Back substitution
++            var colX = new double[colCount];
++            for (int i = rank - 1; i >= 0; i--)
+         {
+-            if (pivotCol[i] >= 0)
++                var pc = pivotCol[i];
++                if (pc < 0) { continue; }
++                double sum = aug[i, colCount];
++                for (int j = pc + 1; j < colCount; j++)
+             {
+-                pivotRowCount++;
++                    sum -= aug[i, j] * colX[j];
+             }
++                colX[pc] = Math.Abs(aug[i, pc]) > 1e-10 ? sum / aug[i, pc] : 0;
+         }
+ 
+-        if (rank == n && rank == m)
++            // Compute residuals
++            var colResiduals = new double[m];
++            for (int i = 0; i < m; i++)
+         {
+-            // Unique solution (square, full rank) - back substitution
+-            // Process rows from bottom to top
+-            for (var i = rank - 1; i >= 0; i--)
++                double sum = 0;
++                for (int j = 0; j < colCount; j++)
+             {
+-                var pc = pivotCol[i]; // pivot column for this row
+-                if (pc < 0)
+-                { 
+-                    x[i] = 0; 
+-                    continue; 
++                    sum += A[i, 2 * j] * colX[j];
+                 }
++                colResiduals[i] = Math.Abs(sum - b[i]);
++            }
+ 
+-                var sum = aug[i, n];
+-                for (var j = pc + 1; j < n; j++)
+-                {
+-                    sum -= aug[i, j] * x[j];
+-                }
++            return (colX, colResiduals, rank);
++        }
+ 
+-                x[pc] = Math.Abs(aug[i, pc]) > 1e-10 ? sum / aug[i, pc] : 0;
++        /// <summary>
++        /// Solves just the row-variable part of the linear system.
++        /// Row variables are at odd indices: 1, 3, 5, ..., n-1.
++        /// Maps to column-system indices 0, 1, 2, ..., (n/2)-1.
++        /// </summary>
++        private static (double[] X, double[] Residuals, int Rank) SolveRowSystem(double[,] A, double[] b, int m, int n)
++        {
++            int colCount = n / 2; // number of row variables (same as column count)
++
++            // Build augmented matrix for row system: m equations, colCount unknowns
++            // Row variable j (original index 2*j + 1) maps to column index j
++            var aug = new double[m, colCount + 1];
++            for (int i = 0; i < m; i++)
++            {
++                for (int j = 0; j < colCount; j++)
++                {
++                    aug[i, j] = A[i, 2 * j + 1];
+             }
++                aug[i, colCount] = b[i];
+         }
+-        else if (rank > 0 && rank < n)
++
++            // Gaussian elimination with partial pivoting
++            var pivotCol = new int[m];
++            for (int i = 0; i < m; i++) { pivotCol[i] = -1; }
++
++            int rank = 0;
++            for (int col = 0; col < colCount && rank < m; col++)
+         {
+-            // Underdetermined system (fewer effective equations than unknowns).
+-            // Set all variables to 0 initially, then solve for pivot variables.
+-            for (var i = 0; i < n; i++)
++                // Find pivot row
++                int maxRow = rank;
++                for (int i = rank + 1; i < m; i++)
+             {
+-                x[i] = 0;
++                    if (Math.Abs(aug[i, col]) > Math.Abs(aug[maxRow, col]))
++                    {
++                        maxRow = i;
++                    }
+             }
+ 
+-            // Solve for pivot variables using the pivot rows.
+-            // Process pivot rows in order (row 0 to rank-1 have pivots in columns
+-            // pivotCol[0] < pivotCol[1] < ... < pivotCol[rank-1])
+-            for (var i = 0; i < rank; i++)
++                if (Math.Abs(aug[rank, col]) < 1e-10) continue;
++
++                if (maxRow != rank)
+             {
+-                var pc = pivotCol[i]; // pivot column for this row
+-                if (pc < 0)
++                    for (int j = 0; j <= colCount; j++)
+                 {
+-                    continue;
++                        (aug[maxRow, j], aug[rank, j]) = (aug[rank, j], aug[maxRow, j]);
++                }
+                 }
+ 
+-                var sum = aug[i, n];
+-                // Subtract contributions from already-solved variables (those with
+-                // pivot columns to the right of pc). Since pivots are in increasing
+-                // column order, variables x[j] for j > pc that are pivot variables
+-                // have already been solved.
+-                for (var j = pc + 1; j < n; j++)
+-                {
+-                    // Check if column j is a pivot column for some row
+-                    var jIsPivot = false;
+-                    for (var k = 0; k < rank; k++)
+-                    {
+-                        if (pivotCol[k] == j)
+-                        { 
+-                            jIsPivot = true; 
+-                            break; 
+-                        }
+-                    }
++                pivotCol[rank] = col;
+ 
+-                    if (jIsPivot)
++                // Eliminate below
++                for (int i = rank + 1; i < m; i++)
++                {
++                    if (Math.Abs(aug[i, col]) > 1e-10)
++                {
++                        double factor = aug[i, col] / aug[rank, col];
++                        for (int j = col; j <= colCount; j++)
+                     {
+-                        sum -= aug[i, j] * x[j];
++                            aug[i, j] -= factor * aug[rank, j];
+                     }
+                 }
++                }
+ 
+-                x[pc] = Math.Abs(aug[i, pc]) > 1e-10 ? sum / aug[i, pc] : 0;
++                rank++;
+             }
++
++            // Back substitution
++            var rowX = new double[colCount];
++            for (int i = rank - 1; i >= 0; i--)
++            {
++                var pc = pivotCol[i];
++                if (pc < 0) { continue; }
++                double sum = aug[i, colCount];
++                for (int j = pc + 1; j < colCount; j++)
++                {
++                    sum -= aug[i, j] * rowX[j];
++            }
++                rowX[pc] = Math.Abs(aug[i, pc]) > 1e-10 ? sum / aug[i, pc] : 0;
+         }
+-        // else rank == 0: no equations, x stays zeros (all zeros)
+ 
+         // Compute residuals
+-        var residuals = new double[m];
+-        for (var i = 0; i < m; i++)
++            var rowResiduals = new double[m];
++            for (int i = 0; i < m; i++)
+         {
+             double sum = 0;
+-            for (var j = 0; j < n; j++)
++                for (int j = 0; j < colCount; j++)
+             {
+-                sum += aug[i, j] * x[j];
++                    sum += A[i, 2 * j + 1] * rowX[j];
+             }
+-
+-            residuals[i] = Math.Abs(sum - aug[i, n]);
++                rowResiduals[i] = Math.Abs(sum - b[i]);
+         }
+ 
+-        return new(x, residuals, rank);
++            return (rowX, rowResiduals, rank);
+     }
+ }
