@@ -47,4 +47,11 @@ public static class Directions
         : direction == Down ? Right
         : direction == Right ? Up
         : throw new InvalidOperationException();
+
+    public static Pos Opposite(Pos direction) =>
+        direction == Up ? Down
+        : direction == Down ? Up
+        : direction == Left ? Right
+        : direction == Right ? Left
+        : throw new InvalidOperationException();
 }
