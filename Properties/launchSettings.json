@@ -2,7 +2,7 @@
   "profiles": {
     "adventofcode": {
       "commandName": "Project",
-      "commandLineArgs": "today",
+      "commandLineArgs": "2026/09",
       "workingDirectory": "$(SolutionDir)\\"
     }
   }

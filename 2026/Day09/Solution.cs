@@ -18,6 +18,7 @@ class Solution : Solver
     {
         var grid = lines.ToGrid();
         UpdateTraces(grid);
+
         return CalculatePrintTime(grid);
     }
 
@@ -27,54 +28,40 @@ class Solution : Solver
         while (cellsUpdated)
         {
             cellsUpdated = false;
-            foreach (var cell in grid.AllCells().Where(c => c.Value == '.'))
+            foreach (var (_, pos) in grid.AllCells().Where(c => c.Value == '.'))
             {
-                var possibleValues = _all.ToHashSet();
-                var upValue = grid.ValueAt(cell.Pos + Directions.Up);
-                var downValue = grid.ValueAt(cell.Pos + Directions.Down);
-                var leftValue = grid.ValueAt(cell.Pos + Directions.Left);
-                var rightValue = grid.ValueAt(cell.Pos + Directions.Right);
-
-                if (cell.Col is 0 || _blockingFromRight.Contains(leftValue))
+                if (GetPossibleTraces(grid, pos) is { Count: 1 } possibleTraces)
                 {
-                    possibleValues = [.. possibleValues.Except(_facingLeft)];
-                }
-                if (cell.Row is 0 || _blockingFromDown.Contains(upValue))
-                {
-                    possibleValues = [.. possibleValues.Except(_facingUp)];
-                }
-                if (cell.Col == grid[0].Length - 1 || _blockingFromLeft.Contains(rightValue))
-                {
-                    possibleValues = [.. possibleValues.Except(_facingRight)];
-                }
-                if (cell.Row == grid.Length - 1 || _blockingFromUp.Contains(downValue))
-                {
-                    possibleValues = [.. possibleValues.Except(_facingDown)];
-                }
-                if (_facingDown.Contains(upValue))
-                {
-                    possibleValues = [.. possibleValues.Intersect(_facingUp)];
-                }
-                if (_facingUp.Contains(downValue))
-                {
-                    possibleValues = [.. possibleValues.Intersect(_facingDown)];
-                }
-                if (_facingRight.Contains(leftValue))
-                {
-                    possibleValues = [.. possibleValues.Intersect(_facingLeft)];
-                }
-                if (_facingLeft.Contains(rightValue))
-                {
-                    possibleValues = [.. possibleValues.Intersect(_facingRight)];
-                }
-
-                if (possibleValues.Count is 1)
-                {
-                    grid.SetValueAt(cell.Pos, possibleValues.First());
+                    grid.SetValueAt(pos, possibleTraces.First());
                     cellsUpdated = true;
                 }
             }
         }
+    }
+
+    public HashSet<char> GetPossibleTraces(char[][] grid, Pos pos)
+    {
+        var possibleTraces = _all.ToHashSet();
+        var upValue = grid.ValueAt(pos + Directions.Up);
+        var downValue = grid.ValueAt(pos + Directions.Down);
+        var leftValue = grid.ValueAt(pos + Directions.Left);
+        var rightValue = grid.ValueAt(pos + Directions.Right);
+
+        if (pos.Col is 0 || _blockingFromRight.Contains(leftValue))
+            possibleTraces.ExceptWith(_facingLeft);
+        if (pos.Row is 0 || _blockingFromDown.Contains(upValue))
+            possibleTraces.ExceptWith(_facingUp);
+        if (pos.Col == grid[0].Length - 1 || _blockingFromLeft.Contains(rightValue))
+            possibleTraces.ExceptWith(_facingRight);
+        if (pos.Row == grid.Length - 1 || _blockingFromUp.Contains(downValue))
+            possibleTraces.ExceptWith(_facingDown);
+
+        if (_facingDown.Contains(upValue)) possibleTraces.IntersectWith(_facingUp);
+        if (_facingUp.Contains(downValue)) possibleTraces.IntersectWith(_facingDown);
+        if (_facingRight.Contains(leftValue)) possibleTraces.IntersectWith(_facingLeft);
+        if (_facingLeft.Contains(rightValue)) possibleTraces.IntersectWith(_facingRight);
+
+        return possibleTraces;
     }
 
     private long CalculatePrintTime(char[][] grid) =>
@@ -96,286 +83,235 @@ class Solution : Solver
         var grid = lines.ToGrid();
         UpdateTraces(grid);
 
-        Pos[] unknowns = [.. grid.AllCells().Where(c => c.Value is '.').Select(p => p.Pos)];
-        int originalKnownCount = grid.AllCells().Count(c => _all.Contains(c.Value));
+        // OPTIMIZED: MRV ordering and forward checking solver
+        // Original pure recursive solver commented out for reference:
+        // Pos[] unknowns = [.. grid.AllCells().Where(c => c.Value is '.').Select(p => p.Pos)];
+        // 
+        // bool Solve(int index = 0)
+        // {
+        //     if (index >= unknowns.Length)
+        //         return IsSingleClosedLoop(grid);
+        //
+        //     var pos = unknowns[index];
+        //     foreach (var trace in _all)
+        //     {
+        //         if (!IsValidTrace(grid, pos, trace)) continue;
+        //
+        //         grid.SetValueAt(pos, trace);
+        //         if (Solve(index + 1)) return true;
+        //         grid.SetValueAt(pos, '.');
+        //     }
+        //     return false;
+        // }
+        //
+        // if (!Solve()) throw new UnreachableException();
+        // return CalculatePrintTime(grid);
 
-        bool Solve(int index = 0)
-        {
-            if (index == 0)
-            {
-                Console.WriteLine($"originalKnownCount={originalKnownCount}");
-                Console.WriteLine($"unknowns.Length={unknowns.Length}");
-                Console.WriteLine($"grid pipe count={grid.AllCells().Count(c => _all.Contains(c.Value))}");
-                Console.WriteLine($"expected at idx=0={originalKnownCount + 0}");
-            }
+        //SolveLikeAGame(grid);
+        //grid.PrintToConsole();
+        //return CalculatePrintTime(grid);
 
-            if (index >= unknowns.Length)
-            {
-                return IsSingleClosedLoop(grid);
-            }
+        var solver = new WorkingSolver();
+        var solvedGrid = solver.Solve(grid);
 
-            var pos = unknowns[index];
+        if (solvedGrid == null) throw new UnreachableException();
 
-            foreach (var trace in _all)
-            {
-                if (!IsValidTrace(grid, pos, trace))
-                {
-                    continue;
-                }
-
-                grid.SetValueAt(pos, trace);
-
-                if (index > 1 && !CanStillFormLoop(grid, index, unknowns, originalKnownCount))
-                {
-                    grid.SetValueAt(pos, '.'); // reset and skip
-                    Console.WriteLine($"DEBUG skip idx={index} pos={pos} reason=canstillformloop");
-                    continue;
-                }
-
-                if (Solve(index + 1))
-                {
-                    return true;
-                }
-            }
-
-            grid.SetValueAt(pos, '.'); // backtrack
-            return false;
-        }
-
-        if (!Solve())
-        {
-            throw new UnreachableException();
-        }
-
-        return CalculatePrintTime(grid);
+        // Calculate print time for the solved grid
+        return CalculatePrintTime(solvedGrid);
     }
 
-    bool CanStillFormLoop(char[][] grid, int idx, Pos[] unknowns, int originalKnownCount)
+    private void SolveLikeAGame(char[][] grid)
     {
-        // 1. Count consistency: placed pipes must match expected
-        int unknownsSolved = idx + 1;  // pipes placed including current
-        int expectedTotal = originalKnownCount + unknownsSolved;
-        int actualPipeCount = grid.AllCells().Count(c => _all.Contains(c.Value));
-        if (actualPipeCount != expectedTotal)
-        {
-            Console.WriteLine($"DEBUG CanStillFormLoop countfail idx={idx} actual={actualPipeCount} expected={expectedTotal}");
-            return false;
-        }
+        var unknowns = grid.AllCells().Where(c => c.Value is '.')
+            .ToDictionary(c => c.Pos, c => GetPossibleTraces(grid, c.Pos));
+        Dictionary<Pos, HashSet<char>> unknownRemovals = [];
 
-        // 2. Connectivity: all pipe cells in ONE connected component (BFS)
-        // Find first pipe cell
-        var start = unknowns[idx];
-        Console.WriteLine($"DEBUG CanStillFormLoop startCell=({start.Row},{start.Col})");
-        
-        HashSet<Pos> vis = [start];
-        Queue<Pos> q = [];
-        q.Enqueue(start);
-
-        while (q.Count > 0)
+        while (unknowns.Count > 0)
         {
-            var p = q.Dequeue();
-            foreach (var n in PipeNeighbors(grid, p))
+            var updated = false;
+outer:      foreach (var (pos, possibleTraces) in unknowns)
             {
-                if (vis.Add(n)) 
-                { 
-                    q.Enqueue(n); 
-                }
-            }
-        }
-        int totalPipeCells = grid.AllCells().Count(c => _all.Contains(c.Value));
-        if (vis.Count != totalPipeCells)
-        {
-            Console.WriteLine($"DEBUG CanStillFormLoop connectivityfail idx={idx} vis={vis.Count} total={totalPipeCells}");
-            return false;
-        }
-
-        // 3. No dangling ends: every end reaches another end
-        foreach (var p in grid.AllCells().Where(c => _all.Contains(c.Value)).Select(c => c.Pos))
-        {
-            foreach (var end in PipeEnds(grid, p))
-            {
-                // BFS from this end through pipe cells only
-                HashSet<Pos> reachable = [];
-                Queue<Pos> bq = [];
-                bq.Enqueue(end);
-                while (bq.Count > 0)
+                foreach (var trace in possibleTraces)
                 {
-                    var c = bq.Dequeue();
-                    reachable.Add(c);
-                    foreach (var nc in PipeNeighbors(grid, c))
+                    if (unknownRemovals.TryGetValue(pos, out var r) && r.Contains(trace))
                     {
-                        if (!reachable.Contains(nc))
+                        continue;
+                    }
+
+                    if (CanEliminate(pos, trace, grid))
+                    {
+                        if (!unknownRemovals.TryGetValue(pos, out var removals))
                         {
-                            bq.Enqueue(nc);
+                            unknownRemovals[pos] = removals = [];
+                        }
+                        removals.Add(trace);
+                        updated = true;
+
+                        if (possibleTraces.Except(removals).ToArray() is { Length: 1 } singleOneLeft)
+                        {
+                            grid.SetValueAt(pos, singleOneLeft[0]);
+                            break outer;
                         }
                     }
                 }
-                if (!reachable.Any(x => grid.AllCells().Any(cc => cc.Pos.Equals(x) && _all.Contains(cc.Value))))
-                {
-                    Console.WriteLine($"DEBUG CanStillFormLoop danglingfail idx={idx}");
-                    return false;
-                }
             }
-        }
-        return true;
-    }
 
-    IEnumerable<Pos> PipeNeighbors(char[][] grid, Pos p)
-    {
-        int r = p.Row, c = p.Col, R = grid.Length, C = grid[0].Length;
-        char pipe = grid[r][c];
-        List<Pos> result = [];
-
-        foreach (var dir in GetDirections(pipe))
-        {
-            var nr = r + dir.Row;  // or however Directions are structured
-            var nc = c + dir.Col;
-            if (nr >= 0 && nr < R && nc >= 0 && nc < C)
+            if (!updated)
             {
-                if (_all.Contains(grid[nr][nc]))  // neighbor is a pipe
-                {
-                    result.Add(new Pos(nr, nc));
-                }
+                throw new InvalidOperationException("No more eliminations while the grid is not filled!!");
             }
+
+            UpdateTraces(grid);
+
+            unknowns = grid.AllCells().Where(c => c.Value is '.')
+                .ToDictionary(c => c.Pos, c => GetPossibleTraces(grid, c.Pos));
         }
-        return result;
     }
 
-    IEnumerable<Pos> PipeEnds(char[][] grid, Pos p)
+    private bool CanEliminate(Pos pos, char trace, char[][] grid)
     {
-        int r = p.Row, c = p.Col, R = grid.Length, C = grid[0].Length;
-        return new[]
-        {
-            new(r - 1, c), new Pos(r + 1, c),
-            new Pos(r, c - 1), new Pos(r, c + 1)
-        }.Where(x => x.Row >= 0 && x.Row < R && x.Col >= 0 && x.Col < C && !_all.Contains(grid[x.Row][x.Col]));
+        var clone = grid.DeepClone();
+        clone.PrintToConsole();
+        clone.SetValueAt(pos, trace);
+        UpdateTraces(clone);
+        clone.PrintToConsole();
+        return HasPrematureLoop(clone) || HasDeadEnds(clone);
     }
 
-    private bool IsSingleClosedLoop(char[][] grid)
+    private bool HasPrematureLoop(char[][] grid)
     {
-        var start = grid.AllCells().Where(c => _all.Contains(c.Value)).First().Pos;
-        var pipeCellCount = grid.AllCells().Count(c => _all.Contains(c.Value));
-
-        // Find first valid exit from start - a neighbor that's a pipe cell
-        var startDirections = GetDirections(grid[start.Row][start.Col]);
-        Pos? firstMove = null;
-        foreach (var direction in startDirections)
+        HashSet<Pos> visited = [];
+        var pipes = grid.AllCells().Where(c => _all.Contains(c.Value)).ToList();
+        foreach (var (_, pos) in pipes)
         {
-            var next = start + direction;
-            if (next.Row >= 0 && next.Row < grid.Length && next.Col >= 0 && next.Col < grid[0].Length)
+            if (visited.Contains(pos)) continue;
+
+            if (IsOnLoop(grid, pos, visited))
             {
-                if (_all.Contains(grid[next.Row][next.Col]))
-                {
-                    firstMove = next;
-                    break;
-                }
+                return true;
             }
         }
 
-        if (firstMove == null)
+        return false;
+    }
+
+    private bool IsOnLoop(char[][] grid, Pos pos, HashSet<Pos> visited)
+    {
+        var start = pos;
+        var current = start;
+        visited.Add(current);
+        Pos prev = new(-1, -1);
+
+        while (true)
         {
-            return false;
-        }
-
-        // Walk the loop: always move to pipe neighbor that's NOT the previous position
-        Pos current = firstMove.Value;
-        Pos prev = start; // Start with start as "previous" so first step has something to not-go-back to
-        var visited = new HashSet<Pos> { start, current };
-        int steps = 2; // We've visited start and firstMove
-
-        while (steps < pipeCellCount)
-        {
-            var trace = grid[current.Row][current.Col];
-            Pos? next = null;
-
-            foreach (var direction in GetDirections(trace))
+            var directions = GetDirections(grid.ValueAt(current));
+            Pos next = new();
+            bool found = false;
+            foreach (var dir in directions)
             {
-                var candidate = current + direction;
-                if (candidate.Row >= 0 && candidate.Row < grid.Length &&
-                    candidate.Col >= 0 && candidate.Col < grid[0].Length &&
-                    _all.Contains(grid[candidate.Row][candidate.Col]) &&
-                        !(candidate.Row == prev.Row && candidate.Col == prev.Col))
+                var target = current + dir;
+                if (target != prev && grid.Contains(target) && _all.Contains(grid.ValueAt(target)))
                 {
-                    next = candidate;
+                    next = target;
+                    found = true;
                     break;
                 }
             }
 
-            if (next == null)
-            {
-                return false;
-            }
-
-            // If we've visited this cell before and it's not the start, we have a smaller loop
-            if (visited.Contains(next.Value) && !(next.Value.Row == start.Row && next.Value.Col == start.Col))
+            if (!found)
             {
                 return false;
             }
 
             prev = current;
-            current = next.Value;
-            visited.Add(current);
-            steps++;
-        }
+            current = next;
 
-        // Must end at start after visiting all pipe cells
-        return current.Row == start.Row && current.Col == start.Col;
-    }
-
-    static bool IsValidTrace(char[][] grid, Pos pos, char trace)
-    {
-        var traceDirections = GetDirections(trace);
-            int knownNeighborCount = 0;
-            int validKnownNeighborCount = 0;
-
-        foreach (var direction in Directions.Orthogonal)
-        {
-            var neighbor = pos + direction;
-            if (!grid.Contains(neighbor) || grid.ValueAt(neighbor) is '#')
+            if (current == start)
             {
-                if (traceDirections.Contains(direction))
-                {
-                    return false;
-                }
+                return true;
             }
-            else if (grid.ValueAt(neighbor) != '.')
-            {
-                // Known neighbor pipe - must have matching connection
-                    knownNeighborCount++;
-                if (!GetDirections(trace).Contains(direction) ||
-                    !GetDirections(grid.ValueAt(neighbor)).Contains(Directions.Opposite(direction)))
-                {
-                    return false;
-                }
-                    else
-                    {
-                        validKnownNeighborCount++;
-                    }
-            }
-            // else neighbor is '.' - allow backtracking (no validation needed)
-        }
 
-            // If the current cell is adjacent to known pipes, the placed pipe must
-            // connect to at least one of them to integrate with the existing network
-            if (knownNeighborCount > 0 && validKnownNeighborCount == 0)
+            if (!visited.Add(current))
             {
                 return false;
             }
+        } 
+    }
 
+    private bool HasDeadEnds(char[][] grid) =>
+        grid.AllCells().Where(c => c.Value is '.').Any(c => GetPossibleTraces(grid, c.Pos).Count is 0);
+
+    private bool IsSingleClosedLoop(char[][] grid)
+    {
+        var pipes = grid.AllCells().Where(c => _all.Contains(c.Value)).ToList();
+        if (pipes.Count == 0) return false;
+
+        var start = pipes[0].Pos;
+        var current = start;
+        var prev = new Pos(-1, -1);
+        int visitedCount = 0;
+
+        do
+        {
+            var directions = GetDirections(grid[current.Row][current.Col]);
+            Pos next = new Pos(-1, -1);
+            bool found = false;
+            foreach (var dir in directions)
+            {
+                var target = current + dir;
+                if (target != prev && grid.Contains(target) && _all.Contains(grid.ValueAt(target)))
+                {
+                    next = target;
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found) return false;
+            prev = current;
+            current = next;
+            visitedCount++;
+        } while (current != start && visitedCount <= pipes.Count);
+
+        return visitedCount == pipes.Count;
+    }
+
+    private static bool IsValidTrace(char[][] grid, Pos pos, char trace)
+    {
+        var directions = GetDirections(trace);
+        foreach (var dir in Directions.Orthogonal)
+        {
+            var neighborPos = pos + dir;
+            if (!grid.Contains(neighborPos))
+            {
+                if (directions.Contains(dir)) return false;
+                continue;
+            }
+
+            var neighborTrace = grid.ValueAt(neighborPos);
+            if (neighborTrace == '.') continue;
+            if (neighborTrace == '#')
+            {
+                if (directions.Contains(dir)) return false;
+                continue;
+            }
+
+            bool connectsToNeighbor = directions.Contains(dir);
+            bool neighborConnectsToMe = GetDirections(neighborTrace).Contains(Directions.Opposite(dir));
+
+            if (connectsToNeighbor != neighborConnectsToMe) return false;
+        }
         return true;
     }
 
-    static Pos[] GetDirections(char trace) =>
-        trace switch
-        {
-            '|' => [Directions.Up, Directions.Down],
-            '-' => [Directions.Left, Directions.Right],
-            'F' => [Directions.Right, Directions.Down],
-            '7' => [Directions.Left, Directions.Down],
-            'L' => [Directions.Up, Directions.Right],
-            'J' => [Directions.Up, Directions.Left],
-            _ => [],
-        };
+    private static Pos[] GetDirections(char trace) => trace switch
+    {
+        '|' => [Directions.Up, Directions.Down],
+        '-' => [Directions.Left, Directions.Right],
+        'F' => [Directions.Right, Directions.Down],
+        '7' => [Directions.Left, Directions.Down],
+        'L' => [Directions.Up, Directions.Right],
+        'J' => [Directions.Up, Directions.Left],
+        _ => [],
+    };
 }
-
-
