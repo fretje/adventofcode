@@ -1,4 +1,6 @@
-﻿namespace AdventOfCode.Y2026.Day09;
+﻿using System.Numerics;
+
+namespace AdventOfCode.Y2026.Day09;
 
 /// <summary>
 /// Deduction-only solver for AoC 2026 Day 9 "Peaceful Parlor".
@@ -14,24 +16,31 @@
 ///     answer the connection, and also when the neighbour *must* answer it (every
 ///     remaining shape of that neighbour points at us) while this shape points away.
 ///
-///  2. No premature closure. Once the determined cells already form a closed cycle
-///     while other cells are still undetermined, no single loop can include them all.
+///  2. No premature closure. Once determined cells form a closed cycle while other
+///     cells are still undetermined, those cells can never join the single loop.
+///     This is implied by connectivity, but it is a much cheaper check and rejects
+///     those hypotheses before paying for a whole-board BFS.
 ///
-///  3. Connectivity. The graph of still-possible edges, spanning every non-obstructed
-///     cell, has to stay connected, otherwise the loop can never reach every cell.
+///  3. Connectivity. The graph of still-possible edges must keep every non-obstructed
+///     cell reachable from the first open cell, otherwise the loop can never reach it.
 ///
-/// Conditions 2 and 3 only ever drop a shape by pinning that shape on a copy of the
-/// domain state and checking whether the result is contradictory. Nothing is guessed
-/// and nothing is fixed: a cell is only pinned when a single shape is left for it.
+/// A shape is eliminated either directly by arc consistency during propagation, or
+/// by temporarily pinning that candidate shape on an undetermined cell, propagating,
+/// and testing conditions 2 and 3 on the resulting board. The pinned changes are
+/// then rolled back via the trail. Nothing is guessed and nothing is permanently
+/// fixed: a cell is only determined when a single shape is left for it, and a failed
+/// test only drops the tested shape.
 /// </summary>
 public class WorkingSolver
 {
     private const int AllShapes = 0x3F;
 
-    // Index order is the direction-bit order: 0 = up, 1 = right, 2 = down, 3 = left.
+    // Shape index s is the bit position in a cell's domain mask (1 << s).
+    // ShapeChars and ShapeDirs share this index, so their order must match.
     private static readonly char[] ShapeChars = ['|', '-', 'L', 'F', '7', 'J'];
 
     // The two directions each shape connects to, as a bitmask of (1 << direction index).
+    // Direction indices follow Steps: 0 = up, 1 = right, 2 = down, 3 = left.
     private static readonly int[] ShapeDirs =
     [
         (1 << 0) | (1 << 2), // |  up + down
@@ -54,14 +63,38 @@ public class WorkingSolver
     // ConnectMask[d] = the shapes that link towards direction d.
     private static readonly int[] ConnectMask = BuildConnectMasks();
 
+    // OppConnectMask[d] = the shapes a neighbour needs to answer a connection from direction d.
+    private static readonly int[] OppConnectMask = [ConnectMask[2], ConnectMask[3], ConnectMask[0], ConnectMask[1]];
+
+    // BitsByMask[m] = the shape indices contained in the domain mask m.
+    private static readonly int[][] BitsByMask = BuildBitsByMask();
+
     private int _width;
     private int _height;
     private bool[,] _blocked = new bool[0, 0];
     private int[,] _domain = new int[0, 0];
     private bool[,] _queued = new bool[0, 0];
-    private readonly Queue<(int X, int Y)> _queue = new();
+    private readonly Queue<(int X, int Y)> _queue = [];
     private int _openCells;
     private (int X, int Y) _firstOpen;
+
+    // Number of non-obstructed cells whose domain holds exactly one shape.
+    private int _determined;
+
+    // Every domain change since the current mark, newest last. Narrowing is undone by
+    // replaying this backwards, which replaces copying the whole domain per hypothesis.
+    private readonly List<(int X, int Y, int Old)> _trail = [];
+
+    // Cells that became determined since the current mark, newest last; used by
+    // NoNewClosedCycle to limit its search to components a hypothesis touched.
+    private readonly List<(int X, int Y)> _newlyDetermined = [];
+
+    // Scratch state that is reused across calls so the hot loop does not allocate.
+    private int[,] _cycleMark = new int[0, 0];
+    private int _cycleGen;
+    private int[,] _connMark = new int[0, 0];
+    private int _connGen;
+    private readonly Stack<(int X, int Y)> _walk = [];
 
     private static int[] BuildConnectMasks()
     {
@@ -79,9 +112,27 @@ public class WorkingSolver
         return masks;
     }
 
+    private static int[][] BuildBitsByMask()
+    {
+        var result = new int[AllShapes + 1][];
+        for (int mask = 0; mask <= AllShapes; mask++)
+        {
+            List<int> bits = [];
+            for (int s = 0; s < ShapeDirs.Length; s++)
+            {
+                if ((mask & (1 << s)) != 0)
+                {
+                    bits.Add(s);
+                }
+            }
+            result[mask] = [.. bits];
+        }
+        return result;
+    }
+
     /// <summary>
     /// Deduces every trace of the board. Returns the fully repaired grid when the
-    /// deduction is conclusive, or null after reporting the cells that were left open.
+    /// deduction is conclusive, or null after reporting the reason it stalled.
     /// </summary>
     public char[][] Solve(char[][] inputGrid)
     {
@@ -89,18 +140,18 @@ public class WorkingSolver
 
         if (!PropagateAll())
         {
-            ReportStall("the input already contradicts itself");
+            ReportStall("the input contradicts itself");
             return null!;
         }
 
         while (true)
         {
-            if (CountUndetermined() == 0)
+            if (_determined == _openCells)
             {
                 break;
             }
 
-            var doomed = new List<(int X, int Y, int Shape)>();
+            List<(int X, int Y, int Shape)> doomed = [];
 
             for (int y = 0; y < _height; y++)
             {
@@ -117,15 +168,17 @@ public class WorkingSolver
                         continue;
                     }
 
-                    foreach (int shape in SetBits(shapes))
+                    foreach (int shape in BitsByMask[shapes])
                     {
-                        int[,] backup = (int[,])_domain.Clone();
-                        _domain[x, y] = 1 << shape;
+                        int trailMark = _trail.Count;
+                        int newlyMark = _newlyDetermined.Count;
 
-                        bool viable = PropagateFrom(x, y) && NoPrematureClosure() && AllCellsConnected();
+                        Pin(x, y, shape);
+                        bool viable = PropagateFrom(x, y)
+                                   && NoNewClosedCycle(newlyMark)
+                                   && AllCellsConnected();
 
-                        _domain = backup;
-
+                        Rollback(trailMark, newlyMark);
                         if (!viable)
                         {
                             doomed.Add((x, y, shape));
@@ -139,9 +192,9 @@ public class WorkingSolver
                 break;
             }
 
-            foreach (var (x, y, shape) in doomed)
+            foreach (var (dx, dy, shape) in doomed)
             {
-                _domain[x, y] &= ~(1 << shape);
+                RemoveShape(dx, dy, shape);
             }
 
             if (!PropagateAll())
@@ -151,7 +204,7 @@ public class WorkingSolver
             }
         }
 
-        int open = CountUndetermined();
+        int open = _openCells - _determined;
         if (open > 0)
         {
             ReportStall($"stalled: {open} cells are still undetermined");
@@ -167,6 +220,59 @@ public class WorkingSolver
         return ToGrid();
     }
 
+    /// <summary>Temporarily forces one shape on a cell, remembering the change on the trail.</summary>
+    private void Pin(int x, int y, int shape)
+    {
+        int old = _domain[x, y];
+        if (old == 1 << shape)
+        {
+            return;
+        }
+
+        _trail.Add((x, y, old));
+        _domain[x, y] = 1 << shape;
+
+        if (BitCount(old) > 1)
+        {
+            _determined++;
+            _newlyDetermined.Add((x, y));
+        }
+    }
+
+    /// <summary>Permanently drops one shape from a cell.</summary>
+    private void RemoveShape(int x, int y, int shape)
+    {
+        int old = _domain[x, y];
+        int updated = old & ~(1 << shape);
+        if (updated == old)
+        {
+            return;
+        }
+
+        _domain[x, y] = updated;
+        if (BitCount(old) > 1 && BitCount(updated) == 1)
+        {
+            _determined++;
+        }
+    }
+
+    /// <summary>Replays the trail backwards up to the given marks.</summary>
+    private void Rollback(int trailMark, int newlyMark)
+    {
+        for (int i = _trail.Count - 1; i >= trailMark; i--)
+        {
+            var (x, y, old) = _trail[i];
+            if (BitCount(_domain[x, y]) == 1)
+            {
+                _determined--;
+            }
+            _domain[x, y] = old;
+        }
+
+        _trail.RemoveRange(trailMark, _trail.Count - trailMark);
+        _newlyDetermined.RemoveRange(newlyMark, _newlyDetermined.Count - newlyMark);
+    }
+
     private void Initialise(char[][] inputGrid)
     {
         _height = inputGrid.Length;
@@ -174,8 +280,8 @@ public class WorkingSolver
         _blocked = new bool[_width, _height];
         _domain = new int[_width, _height];
         _queued = new bool[_width, _height];
-        _queue.Clear();
-        _openCells = 0;
+        _cycleMark = new int[_width, _height];
+        _connMark = new int[_width, _height];
         _firstOpen = (-1, -1);
 
         for (int y = 0; y < _height; y++)
@@ -197,6 +303,10 @@ public class WorkingSolver
                     _firstOpen = (x, y);
                 }
                 _openCells++;
+                if (shape >= 0)
+                {
+                    _determined++;
+                }
             }
         }
     }
@@ -214,7 +324,14 @@ public class WorkingSolver
                 Enqueue(x, y);
             }
         }
-        return RunQueue();
+
+        bool consistent = RunQueue();
+
+        // This runs outside any hypothesis, so its changes are permanent.
+        _trail.Clear();
+        _newlyDetermined.Clear();
+
+        return consistent;
     }
 
     private bool PropagateFrom(int x, int y)
@@ -247,7 +364,15 @@ public class WorkingSolver
                 continue;
             }
 
+            int previous = _domain[x, y];
             _domain[x, y] = narrowed;
+            _trail.Add((x, y, previous));
+
+            if (BitCount(previous) > 1 && BitCount(narrowed) == 1)
+            {
+                _determined++;
+                _newlyDetermined.Add((x, y));
+            }
 
             for (int d = 0; d < Steps.Length; d++)
             {
@@ -313,155 +438,101 @@ public class WorkingSolver
     // ------------------------------------------------------------------
 
     /// <summary>
-    /// A cycle made only of already determined cells cannot grow any more, so it can
-    /// only be the answer if it already covers the whole board.
+    /// Rejects a board where already determined cells close a loop while other cells
+    /// are still open: such a loop can never grow, so those cells would be stranded.
+    /// Assuming the board held no closed determined component before the hypothesis,
+    /// only new determinations can have closed one, so this re-examines just the
+    /// components touched since the mark.
     /// </summary>
-    private bool NoPrematureClosure()
+    private bool NoNewClosedCycle(int newlyMark)
     {
-        int determined = 0;
-        for (int y = 0; y < _height; y++)
+        if (_determined == _openCells) return true;
+
+        _cycleGen++;
+        int gen = _cycleGen;
+
+        for (int i = newlyMark; i < _newlyDetermined.Count; i++)
         {
-            for (int x = 0; x < _width; x++)
-            {
-                if (!_blocked[x, y] && BitCount(_domain[x, y]) == 1)
-                {
-                    determined++;
-                }
-            }
-        }
-
-        if (determined == _openCells)
-        {
-            return true;
-        }
-
-        var degree = new int[_width, _height];
-        for (int y = 0; y < _height; y++)
-        {
-            for (int x = 0; x < _width; x++)
-            {
-                if (_blocked[x, y] || BitCount(_domain[x, y]) != 1)
-                {
-                    continue;
-                }
-
-                int dirs = ShapeDirs[ShapeIndex(x, y)];
-                for (int d = 0; d < Steps.Length; d++)
-                {
-                    if ((dirs & (1 << d)) == 0)
-                    {
-                        continue;
-                    }
-
-                    int nx = x + Steps[d].Dx;
-                    int ny = y + Steps[d].Dy;
-                    if (!IsDetermined(nx, ny))
-                    {
-                        continue;
-                    }
-
-                    if ((ShapeDirs[ShapeIndex(nx, ny)] & (1 << Steps[d].Opposite)) != 0)
-                    {
-                        degree[x, y]++;
-                    }
-                }
-            }
-        }
-
-        var seen = new bool[_width, _height];
-        for (int y = 0; y < _height; y++)
-        {
-            for (int x = 0; x < _width; x++)
-            {
-                if (seen[x, y] || !IsDetermined(x, y) || degree[x, y] == 0)
-                {
-                    continue;
-                }
-
-                bool closed = true;
-                var stack = new Stack<(int X, int Y)>();
-                stack.Push((x, y));
-                seen[x, y] = true;
-
-                while (stack.Count > 0)
-                {
-                    var (cx, cy) = stack.Pop();
-                    if (degree[cx, cy] != 2)
-                    {
-                        closed = false;
-                    }
-
-                    int dirs = ShapeDirs[ShapeIndex(cx, cy)];
-                    for (int d = 0; d < Steps.Length; d++)
-                    {
-                        if ((dirs & (1 << d)) == 0)
-                        {
-                            continue;
-                        }
-
-                        int nx = cx + Steps[d].Dx;
-                        int ny = cy + Steps[d].Dy;
-                        if (!IsDetermined(nx, ny) || degree[nx, ny] == 0)
-                        {
-                            continue;
-                        }
-
-                        if ((ShapeDirs[ShapeIndex(nx, ny)] & (1 << Steps[d].Opposite)) == 0)
-                        {
-                            continue;
-                        }
-
-                        if (!seen[nx, ny])
-                        {
-                            seen[nx, ny] = true;
-                            stack.Push((nx, ny));
-                        }
-                    }
-                }
-
-                if (closed)
-                {
-                    return false;
-                }
-            }
+            var (x, y) = _newlyDetermined[i];
+            if (_cycleMark[x, y] == gen) continue;
+            if (WalkDeterminedComponent(x, y, gen)) return false;
         }
 
         return true;
     }
 
     /// <summary>
-    /// Every cell has to end up on the single loop, so the graph of still-possible
-    /// edges must keep every non-obstructed cell connected.
+    /// Floods the component of determined cells connected to (x,y) and returns whether
+    /// it forms a closed loop (every cell has exactly two determined neighbours).
     /// </summary>
-    private bool AllCellsConnected()
+    private bool WalkDeterminedComponent(int x, int y, int gen)
     {
-        var seen = new bool[_width, _height];
-        var stack = new Stack<(int X, int Y)>();
-        stack.Push(_firstOpen);
-        seen[_firstOpen.X, _firstOpen.Y] = true;
-        int reached = 1;
+        _walk.Clear();
+        _cycleMark[x, y] = gen;
+        _walk.Push((x, y));
+        bool closed = true;
 
-        while (stack.Count > 0)
+        while (_walk.Count > 0)
         {
-            var (x, y) = stack.Pop();
-            int dirs = _domain[x, y];
+            var (cx, cy) = _walk.Pop();
+            int dirs = ShapeDirs[ShapeIndex(cx, cy)];
+            int determinedNeighbours = 0;
 
             for (int d = 0; d < Steps.Length; d++)
             {
-                if ((dirs & ConnectMask[d]) == 0)
-                {
-                    continue;
-                }
+                if ((dirs & (1 << d)) == 0) continue;
+
+                int nx = cx + Steps[d].Dx;
+                int ny = cy + Steps[d].Dy;
+                if (!IsDetermined(nx, ny)) continue;
+                if ((ShapeDirs[ShapeIndex(nx, ny)] & (1 << Steps[d].Opposite)) == 0) continue;
+
+                determinedNeighbours++;
+                if (_cycleMark[nx, ny] == gen) continue;
+
+                _cycleMark[nx, ny] = gen;
+                _walk.Push((nx, ny));
+            }
+
+            if (determinedNeighbours != 2)
+            {
+                closed = false;
+            }
+        }
+
+        return closed;
+    }
+
+    /// <summary>
+    /// Every cell has to end up on the single loop, so the graph of still-possible
+    /// edges must keep every non-obstructed cell reachable from the first open cell,
+    /// otherwise the loop can never reach it.
+    /// </summary>
+    private bool AllCellsConnected()
+    {
+        _connGen++;
+        _walk.Clear();
+        _walk.Push(_firstOpen);
+        _connMark[_firstOpen.X, _firstOpen.Y] = _connGen;
+        int reached = 1;
+
+        while (_walk.Count > 0)
+        {
+            var (x, y) = _walk.Pop();
+
+            for (int d = 0; d < Steps.Length; d++)
+            {
+                if ((_domain[x, y] & ConnectMask[d]) == 0) continue;
 
                 int nx = x + Steps[d].Dx;
                 int ny = y + Steps[d].Dy;
                 if (nx < 0 || ny < 0 || nx >= _width || ny >= _height) continue;
-                if (_blocked[nx, ny] || seen[nx, ny]) continue;
-                if ((_domain[nx, ny] & ConnectMask[Steps[d].Opposite]) == 0) continue;
+                if (_blocked[nx, ny] || _connMark[nx, ny] == _connGen) continue;
+                if ((_domain[nx, ny] & OppConnectMask[d]) == 0) continue;
 
-                seen[nx, ny] = true;
+                _connMark[nx, ny] = _connGen;
                 reached++;
-                stack.Push((nx, ny));
+                _walk.Push((nx, ny));
             }
         }
 
@@ -550,7 +621,7 @@ public class WorkingSolver
                 int shapes = _domain[x, y];
                 if (BitCount(shapes) <= 1) continue;
 
-                var names = SetBits(shapes).Select(s => ShapeChars[s]);
+                var names = BitsByMask[shapes].Select(s => ShapeChars[s]);
                 Console.WriteLine($"  ({x},{y}) could still be {string.Join(", ", names)}");
             }
         }
@@ -590,41 +661,6 @@ public class WorkingSolver
         return -1;
     }
 
-    private int CountUndetermined()
-    {
-        int count = 0;
-        for (int y = 0; y < _height; y++)
-        {
-            for (int x = 0; x < _width; x++)
-            {
-                if (!_blocked[x, y] && BitCount(_domain[x, y]) > 1)
-                {
-                    count++;
-                }
-            }
-        }
-        return count;
-    }
-
-    private static IEnumerable<int> SetBits(int mask)
-    {
-        for (int s = 0; s < ShapeDirs.Length; s++)
-        {
-            if ((mask & (1 << s)) != 0)
-            {
-                yield return s;
-            }
-        }
-    }
-
-    private static int BitCount(int value)
-    {
-        int count = 0;
-        while (value != 0)
-        {
-            count += value & 1;
-            value >>= 1;
-        }
-        return count;
-    }
+    private static int BitCount(int value) => 
+        BitOperations.PopCount((uint)value);
 }

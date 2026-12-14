@@ -83,7 +83,7 @@ class Solution : Solver
         var grid = lines.ToGrid();
         UpdateTraces(grid);
 
-        // OPTIMIZED: MRV ordering and forward checking solver
+        // Current solver: deduction-only constraint solver (see WorkingSolver).
         // Original pure recursive solver commented out for reference:
         // Pos[] unknowns = [.. grid.AllCells().Where(c => c.Value is '.').Select(p => p.Pos)];
         // 
